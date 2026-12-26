@@ -1,0 +1,8 @@
+{
+  "name": "kino-anime-sources",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

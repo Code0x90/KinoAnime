@@ -1,0 +1,218 @@
+const ADDON_BASE = "https://5ckvjqa72l.apps.bot-hosting.cloud";
+const MAX_ALTERNATIVES = 8;
+const REQUEST_TIMEOUT_MS = 20000;
+
+function diagnostic(event, fields = {}) {
+  if (typeof kino !== "undefined" && typeof kino.log === "function") {
+    kino.log("[kino-animeav1] " + event, fields);
+  } else if (typeof console !== "undefined" && typeof console.info === "function") {
+    console.info("[kino-animeav1] " + event, fields);
+  }
+}
+
+function encodeRef(value) {
+  return JSON.stringify(value);
+}
+
+function decodeRef(value) {
+  try {
+    const parsed = JSON.parse(String(value));
+    if (parsed && (parsed.kind === "movie" || parsed.kind === "series") && Number.isInteger(Number(parsed.tmdbId))) return parsed;
+  } catch {
+    // Report a short user-facing error below.
+  }
+  throw kino.error("not_found", "invalid title reference", {
+    userMessage: "No reconozco este título. Vuelve a buscarlo.",
+  });
+}
+
+function toItem(result, kind) {
+  const tmdbId = Number(result?.id);
+  const title = String((kind === "movie" ? result?.title : result?.name) || "").trim();
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0 || !title) return null;
+  const item = {
+    id: (kind === "movie" ? "m" : "s") + tmdbId,
+    ref: encodeRef({ kind, tmdbId }),
+    title: title.slice(0, 200),
+    kind,
+    ids: { tmdb: tmdbId },
+  };
+  const date = result.release_date || result.first_air_date || "";
+  if (/^\d{4}/.test(date)) item.year = Number(String(date).slice(0, 4));
+  if (result.poster_path) item.poster = "https://image.tmdb.org/t/p/w342" + result.poster_path;
+  if (result.backdrop_path) item.backdrop = "https://image.tmdb.org/t/p/w780" + result.backdrop_path;
+  if (result.overview) item.description = String(result.overview).slice(0, 1000);
+  return item;
+}
+
+function normalizeLanguage(value) {
+  const raw = String(value || "").trim();
+  const short = raw.toLowerCase();
+  const known = { spa: "es", eng: "en", por: "pt", fre: "fr", fra: "fr", ger: "de", deu: "de", jpn: "ja", ita: "it" };
+  return known[short] || (short.length <= 20 ? short : "und") || "und";
+}
+
+function subtitleFormat(url) {
+  const match = String(url || "").split(/[?#]/, 1)[0].match(/\.(vtt|srt|ass|ssa)$/i);
+  return match ? match[1].toLowerCase() : undefined;
+}
+
+function normalizeSubtitles(subtitles) {
+  if (!Array.isArray(subtitles)) return undefined;
+  const result = [];
+  const seen = new Set();
+  for (const subtitle of subtitles) {
+    if (!subtitle?.url || seen.has(subtitle.url)) continue;
+    seen.add(subtitle.url);
+    const entry = { lang: normalizeLanguage(subtitle.lang || subtitle.language), url: subtitle.url };
+    const format = subtitle.format || subtitleFormat(subtitle.url);
+    if (["vtt", "srt", "ass", "ssa"].includes(String(format || "").toLowerCase())) entry.format = String(format).toLowerCase();
+    result.push(entry);
+    if (result.length === 30) break;
+  }
+  return result.length ? result : undefined;
+}
+
+function normalizeHeaders(stream) {
+  const candidate = stream?.behaviorHints?.proxyHeaders?.request || stream?.headers;
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return undefined;
+  const headers = {};
+  for (const [key, value] of Object.entries(candidate).slice(0, 20)) {
+    if (typeof value === "string") headers[key] = value;
+  }
+  return Object.keys(headers).length ? headers : undefined;
+}
+
+function streamLabel(stream, index) {
+  const detail = [stream.name, stream.title, stream.description]
+    .filter((value) => typeof value === "string" && value.trim())
+    .map((value) => value.trim())
+    .join(" · ");
+  return (detail || "Fuente " + (index + 1)).replace(/[\r\n\t]+/g, " ").slice(0, 48);
+}
+
+async function fetchAddonStreams(kind, id) {
+  const encodedId = id.split(":").map((part) => encodeURIComponent(part)).join(":");
+  const url = ADDON_BASE + "/stream/" + kind + "/" + encodedId + ".json";
+  const response = await kino.fetch(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    timeoutMs: REQUEST_TIMEOUT_MS,
+  });
+  if (!response.ok) {
+    diagnostic("addon.http_error", { status: response.status });
+    throw kino.error("unavailable", "Stremio addon HTTP " + response.status, {
+      userMessage: "El addon AnimeAV1 respondió con un error. Inténtalo de nuevo más tarde.",
+    });
+  }
+  const payload = await response.json();
+  return Array.isArray(payload?.streams) ? payload.streams : [];
+}
+
+export async function search(query = {}) {
+  const q = String(query.q || "").trim();
+  if (q.length < 2) return [];
+  diagnostic("search.start", { queryLength: q.length });
+  const data = await kino.tmdb("/search/multi", {
+    query: q,
+    include_adult: false,
+    language: "es-ES",
+  });
+  const wanted = query.type === "movie" ? "movie" : query.type === "series" ? "tv" : null;
+  const items = [];
+  for (const result of data?.results || []) {
+    if (result.media_type !== "movie" && result.media_type !== "tv") continue;
+    if (wanted && result.media_type !== wanted) continue;
+    const item = toItem(result, result.media_type === "movie" ? "movie" : "series");
+    if (item) items.push(item);
+  }
+  diagnostic("search.complete", { resultCount: Math.min(items.length, 40) });
+  return items.slice(0, 40);
+}
+
+export async function episodes(refText) {
+  const ref = decodeRef(refText);
+  if (ref.kind !== "series") return { episodes: [] };
+  diagnostic("episodes.start", { tmdbId: ref.tmdbId });
+  const meta = await kino.meta({ type: "series", ids: { tmdb: ref.tmdbId } });
+  const list = [];
+  for (const episode of meta?.episodes || []) {
+    if (!Number.isInteger(episode.season) || episode.season < 1) continue;
+    if (!Number.isInteger(episode.number) || episode.number < 1) continue;
+    list.push({
+      season: episode.season,
+      number: episode.number,
+      title: String(episode.title || ("Episodio " + episode.number)).slice(0, 200),
+      ref: encodeRef({ kind: "series", tmdbId: ref.tmdbId, season: episode.season, episode: episode.number }),
+    });
+  }
+  diagnostic("episodes.complete", { tmdbId: ref.tmdbId, episodeCount: list.length });
+  if (!list.length) {
+    throw kino.error("not_found", "no episodes", { userMessage: "No encontré episodios para esta serie." });
+  }
+  return { episodes: list };
+}
+
+export async function resolve(refText) {
+  const ref = decodeRef(refText);
+  const kind = ref.kind === "movie" ? "movie" : "series";
+  let id = "tmdb:" + Number(ref.tmdbId);
+  if (kind === "series") {
+    if (!Number.isInteger(ref.season) || !Number.isInteger(ref.episode)) {
+      throw kino.error("invalid_request", "series ref needs season and episode", {
+        userMessage: "Elige un episodio antes de reproducir la serie.",
+      });
+    }
+    id += ":" + ref.season + ":" + ref.episode;
+  }
+  diagnostic("resolve.start", { tmdbId: Number(ref.tmdbId), kind, season: ref.season || null, episode: ref.episode || null });
+
+  let sourceStreams;
+  try {
+    sourceStreams = await fetchAddonStreams(kind, id);
+  } catch (error) {
+    diagnostic("resolve.request_failed", { code: error?.code || "unknown" });
+    if (error?.code) throw error;
+    throw kino.error("network", "AnimeAV1 request failed", {
+      userMessage: "No pude conectar con el addon AnimeAV1.",
+    });
+  }
+
+  const seen = new Set();
+  const copies = [];
+  for (const source of sourceStreams) {
+    // Kino supports direct HTTP(S) video streams; skip torrents and indirect embeds.
+    if (typeof source?.url !== "string" || !/^https?:\/\//i.test(source.url) || seen.has(source.url)) continue;
+    seen.add(source.url);
+    copies.push({
+      url: source.url,
+      label: streamLabel(source, copies.length),
+      headers: normalizeHeaders(source),
+      subtitles: normalizeSubtitles(source.subtitles),
+      mime: source.mimeType || source.mime,
+    });
+  }
+  diagnostic("resolve.sources.complete", { receivedCount: sourceStreams.length, playableCount: copies.length });
+  if (!copies.length) {
+    throw kino.error("unavailable", "no playable AnimeAV1 streams", {
+      userMessage: sourceStreams.length
+        ? "El addon devolvió fuentes que Kino no puede reproducir directamente."
+        : "AnimeAV1 no encontró fuentes para este título o episodio.",
+    });
+  }
+
+  const primary = copies[0];
+  const result = { url: primary.url, label: primary.label };
+  if (primary.headers) result.headers = primary.headers;
+  if (primary.subtitles) result.subtitles = primary.subtitles;
+  if (primary.mime) result.mime = primary.mime;
+  result.alternatives = copies.slice(1, MAX_ALTERNATIVES + 1).map((copy) => {
+    const alternative = { url: copy.url, label: copy.label };
+    if (copy.headers) alternative.headers = copy.headers;
+    if (copy.subtitles) alternative.subtitles = copy.subtitles;
+    if (copy.mime) alternative.mime = copy.mime;
+    return alternative;
+  });
+  diagnostic("resolve.complete", { primaryLabel: primary.label, alternativeCount: result.alternatives.length });
+  return result;
+}
