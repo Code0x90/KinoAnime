@@ -5,12 +5,19 @@
   "apiVersion": 6,
   "entry": "plugin.js",
   "description": "AnimeAV1 para Kino: temporadas TVDB, metadatos TMDB y fuentes con calidad e idioma.",
-  "icon": "https://raw.githubusercontent.com/Code0x90/Repo-IMG/refs/heads/main/logo_anime.png",
-  "logo": "https://raw.githubusercontent.com/Code0x90/Repo-IMG/refs/heads/main/logo_anime.png",
+  "icon": "icon.png",
   "author": "KinoAnime",
-  "hosts": ["5ckvjqa72l.apps.bot-hosting.cloud", "api4.thetvdb.com", "image.tmdb.org"],
+  "hosts": [
+    "5ckvjqa72l.apps.bot-hosting.cloud",
+    "api4.thetvdb.com",
+    "image.tmdb.org"
+  ],
   "streamHosts": "any",
-  "capabilities": ["search", "episodes", "resolve"],
+  "capabilities": [
+    "search",
+    "episodes",
+    "resolve"
+  ],
   "settings": [
     {
       "key": "tvdbApiKey",
