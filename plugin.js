@@ -91,6 +91,17 @@ function streamLabel(stream, index) {
   return (detail || "Fuente " + (index + 1)).replace(/[\r\n\t]+/g, " ").slice(0, 48);
 }
 
+function metadataAddonBase(manifestUrl) {
+  try {
+    const parsed = new URL(String(manifestUrl || ""));
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return "";
+    let path = parsed.pathname.replace(/\/manifest\.json\/?$/i, "").replace(/\/$/, "");
+    return parsed.origin + path;
+  } catch {
+    return "";
+  }
+}
+
 async function fetchAddonStreams(kind, id) {
   const encodedId = id.split(":").map((part) => encodeURIComponent(part)).join(":");
   const url = ADDON_BASE + "/stream/" + kind + "/" + encodedId + ".json";
@@ -109,9 +120,9 @@ async function fetchAddonStreams(kind, id) {
   return Array.isArray(payload?.streams) ? payload.streams : [];
 }
 
-async function fetchAddonMeta(kind, id) {
+async function fetchAddonMeta(base, kind, id) {
   const encodedId = id.split(":").map((part) => encodeURIComponent(part)).join(":");
-  const url = ADDON_BASE + "/meta/" + kind + "/" + encodedId + ".json";
+  const url = base + "/meta/" + kind + "/" + encodedId + ".json";
   const response = await kino.fetch(url, {
     method: "GET",
     headers: { Accept: "application/json" },
@@ -150,11 +161,31 @@ export async function episodes(refText) {
   const ref = decodeRef(refText);
   if (ref.kind !== "series") return { episodes: [] };
   diagnostic("episodes.start", { tmdbId: ref.tmdbId });
-  let addonMeta = null;
+  const base = metadataAddonBase(kino.config?.get("seasonMetadataAddon"));
+  if (!base) {
+    throw kino.error("auth_required", "configure the TVDB metadata addon", {
+      userMessage: "Configura la URL manifest.json de un addon de metadatos con temporadas TVDB en Ajustes de AnimeAV1 para Kino.",
+    });
+  }
+
+  let imdbId = "";
   try {
-    addonMeta = await fetchAddonMeta("series", "tmdb:" + Number(ref.tmdbId));
+    const external = await kino.tmdb("/tv/" + Number(ref.tmdbId) + "/external_ids");
+    if (typeof external?.imdb_id === "string" && /^tt\d{5,10}$/.test(external.imdb_id)) imdbId = external.imdb_id;
   } catch (error) {
-    diagnostic("addon.meta_failed", { code: error?.code || "unknown" });
+    diagnostic("tmdb.external_id_failed", { code: error?.code || "unknown" });
+  }
+  diagnostic("episodes.id_mapping", { hasImdbId: Boolean(imdbId) });
+
+  let addonMeta = null;
+  const lookupIds = imdbId ? [imdbId, "tmdb:" + Number(ref.tmdbId)] : ["tmdb:" + Number(ref.tmdbId)];
+  for (const lookupId of lookupIds) {
+    try {
+      addonMeta = await fetchAddonMeta(base, "series", lookupId);
+      if (Array.isArray(addonMeta?.videos) && addonMeta.videos.length) break;
+    } catch (error) {
+      diagnostic("season_metadata.request_failed", { code: error?.code || "unknown" });
+    }
   }
 
   const list = [];
@@ -171,27 +202,16 @@ export async function episodes(refText) {
       ref: encodeRef({
         kind: "series",
         tmdbId: ref.tmdbId,
+        imdbId: imdbId || undefined,
         season,
         episode: number,
-        sourceId: typeof video.id === "string" && video.id.length <= 2048 ? video.id : undefined,
+        // Nuvio keeps episode layout and stream compatibility IDs separate.
+        // AnimeAV1 declares IMDb and TMDB ids; prefer IMDb for its stream request.
+        sourceId: (imdbId || ("tmdb:" + Number(ref.tmdbId))) + ":" + season + ":" + number,
       }),
     });
   }
 
-  if (!list.length) {
-    const tmdbMeta = await kino.meta({ type: "series", ids: { tmdb: ref.tmdbId } });
-    for (const episode of tmdbMeta?.episodes || []) {
-      if (!Number.isInteger(episode.season) || episode.season < 1) continue;
-      if (!Number.isInteger(episode.number) || episode.number < 1) continue;
-      list.push({
-        season: episode.season,
-        number: episode.number,
-        title: String(episode.title || ("Episodio " + episode.number)).slice(0, 200),
-        ref: encodeRef({ kind: "series", tmdbId: ref.tmdbId, season: episode.season, episode: episode.number }),
-      });
-    }
-    diagnostic("episodes.tmdb_fallback", { episodeCount: list.length });
-  }
   const seasonCount = new Set(list.map((episode) => episode.season)).size;
   diagnostic("episodes.complete", { tmdbId: ref.tmdbId, episodeCount: list.length });
   diagnostic("episodes.seasons", { seasonCount });

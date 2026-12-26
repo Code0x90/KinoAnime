@@ -8,5 +8,14 @@
   "author": "KinoAnime",
   "hosts": ["5ckvjqa72l.apps.bot-hosting.cloud", "image.tmdb.org"],
   "streamHosts": "any",
-  "capabilities": ["search", "episodes", "resolve"]
+  "capabilities": ["search", "episodes", "resolve"],
+  "settings": [
+    {
+      "key": "seasonMetadataAddon",
+      "label": "Addon de temporadas (TVDB)",
+      "type": "url",
+      "required": true,
+      "hint": "Pega la URL de un addon Stremio configurado con TVDB para temporadas de anime."
+    }
+  ]
 }

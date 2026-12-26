@@ -16,20 +16,27 @@ test("search returns TMDB titles with stable refs and image paths", async () => 
   assert.equal(result[0].poster, "https://image.tmdb.org/t/p/w342/poster.jpg");
 });
 
-test("episodes omits TMDB specials and carries episode refs", async () => {
+test("episodes use TVDB-style layout and skip specials", async () => {
   globalThis.kino = {
-    meta: async () => ({ episodes: [
-      { season: 0, number: 1, title: "Special" },
-      { season: 1, number: 2, title: "Episode two" },
-    ] }),
+    config: { get: () => "https://metadata.example/configured/manifest.json" },
+    tmdb: async () => ({ imdb_id: "tt9876543" }),
+    fetch: async (url) => {
+      assert.equal(url, "https://metadata.example/configured/meta/series/tt9876543.json");
+      return { ok: true, status: 200, json: async () => ({ meta: { videos: [
+        { id: "tt9876543:0:1", season: 0, episode: 1, title: "Special" },
+        { id: "tt9876543:1:2", season: 1, episode: 2, title: "Episode two" },
+      ] } }) };
+    },
+    log: () => {},
     error: (code, message, extra) => Object.assign(new Error(message), { code, ...extra }),
   };
   const result = await episodes(JSON.stringify({ kind: "series", tmdbId: 123 }));
   assert.equal(result.episodes.length, 1);
   assert.equal(JSON.parse(result.episodes[0].ref).episode, 2);
+  assert.equal(JSON.parse(result.episodes[0].ref).sourceId, "tt9876543:1:2");
 });
 
-test("episodes preserve all AnimeAV1 seasons and their source episode ids", async () => {
+test("episodes preserve the metadata addon's four seasons and IMDb-compatible ids", async () => {
   const counts = [25, 25, 16, 19];
   const videos = counts.flatMap((count, seasonIndex) => Array.from({ length: count }, (_, index) => ({
     id: `tmdb:123:${seasonIndex + 1}:${index + 1}`,
@@ -39,6 +46,8 @@ test("episodes preserve all AnimeAV1 seasons and their source episode ids", asyn
   })));
   let metadataUrl = "";
   globalThis.kino = {
+    config: { get: () => "https://metadata.example/manifest.json" },
+    tmdb: async () => ({ imdb_id: "tt9876543" }),
     fetch: async (url) => {
       metadataUrl = url;
       return { ok: true, status: 200, json: async () => ({ meta: { videos } }) };
@@ -47,10 +56,10 @@ test("episodes preserve all AnimeAV1 seasons and their source episode ids", asyn
     error: (code, message, extra) => Object.assign(new Error(message), { code, ...extra }),
   };
   const result = await episodes(JSON.stringify({ kind: "series", tmdbId: 123 }));
-  assert.equal(metadataUrl, "https://5ckvjqa72l.apps.bot-hosting.cloud/meta/series/tmdb:123.json");
+  assert.equal(metadataUrl, "https://metadata.example/meta/series/tt9876543.json");
   assert.equal(result.episodes.length, 85);
   assert.deepEqual([...new Set(result.episodes.map((episode) => episode.season))], [1, 2, 3, 4]);
-  assert.equal(JSON.parse(result.episodes[41].ref).sourceId, "tmdb:123:2:17");
+  assert.equal(JSON.parse(result.episodes[41].ref).sourceId, "tt9876543:2:17");
 });
 
 test("resolve requests Stremio and combines deduplicated playable sources", async () => {
@@ -94,6 +103,6 @@ test("resolve encodes series type, id, season and episode for the addon's route"
     log: () => {},
     error: (code, message, extra) => Object.assign(new Error(message), { code, ...extra }),
   };
-  await resolve(JSON.stringify({ kind: "series", tmdbId: 456, season: 2, episode: 3, sourceId: "tmdb:456:4:3" }));
-  assert.equal(requestedUrl, "https://5ckvjqa72l.apps.bot-hosting.cloud/stream/series/tmdb:456:4:3.json");
+  await resolve(JSON.stringify({ kind: "series", tmdbId: 456, season: 2, episode: 3, sourceId: "tt5555555:4:3" }));
+  assert.equal(requestedUrl, "https://5ckvjqa72l.apps.bot-hosting.cloud/stream/series/tt5555555:4:3.json");
 });
