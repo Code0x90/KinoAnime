@@ -92,6 +92,13 @@ function streamLabel(stream, index) {
   return (detail || "Fuente " + (index + 1)).replace(/[\r\n\t]+/g, " ").slice(0, 48);
 }
 
+function sourceChoiceLabel(stream, index) {
+  const text = [stream?.name, stream?.title, stream?.description].filter((value) => typeof value === "string").join(" ");
+  const quality = text.match(/\b(\d{3,4}p)\b/i)?.[1]?.toLowerCase() || "Calidad " + (index + 1);
+  const language = /latino|español|dub/i.test(text) ? "Latino" : /japon[eé]s|\bsub\b/i.test(text) ? "Japonés" : "Audio";
+  return quality + " · " + language;
+}
+
 async function fetchAddonStreams(kind, id) {
   const encodedId = id.split(":").map((part) => encodeURIComponent(part)).join(":");
   const url = ADDON_BASE + "/stream/" + kind + "/" + encodedId + ".json";
@@ -270,7 +277,7 @@ export async function resolve(refText) {
     seen.add(source.url);
     copies.push({
       url: source.url,
-      label: streamLabel(source, copies.length),
+      label: sourceChoiceLabel(source, copies.length),
       headers: normalizeHeaders(source),
       subtitles: normalizeSubtitles(source.subtitles),
       mime: source.mimeType || source.mime,
@@ -285,6 +292,10 @@ export async function resolve(refText) {
     });
   }
 
+  // Put same-language copies together first so Kino's automatic failover
+  // does not silently switch the episode between SUB and DUB.
+  const primaryLanguage = copies[0].label.split(" · ")[1];
+  copies.sort((a, b) => Number(b.label.endsWith(primaryLanguage)) - Number(a.label.endsWith(primaryLanguage)));
   const primary = copies[0];
   const result = { url: primary.url, label: primary.label };
   if (primary.headers) result.headers = primary.headers;
