@@ -109,6 +109,22 @@ async function fetchAddonStreams(kind, id) {
   return Array.isArray(payload?.streams) ? payload.streams : [];
 }
 
+async function fetchAddonMeta(kind, id) {
+  const encodedId = id.split(":").map((part) => encodeURIComponent(part)).join(":");
+  const url = ADDON_BASE + "/meta/" + kind + "/" + encodedId + ".json";
+  const response = await kino.fetch(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    timeoutMs: REQUEST_TIMEOUT_MS,
+  });
+  if (!response.ok) {
+    diagnostic("addon.meta_http_error", { status: response.status });
+    return null;
+  }
+  const payload = await response.json();
+  return payload?.meta && typeof payload.meta === "object" ? payload.meta : null;
+}
+
 export async function search(query = {}) {
   const q = String(query.q || "").trim();
   if (q.length < 2) return [];
@@ -134,19 +150,51 @@ export async function episodes(refText) {
   const ref = decodeRef(refText);
   if (ref.kind !== "series") return { episodes: [] };
   diagnostic("episodes.start", { tmdbId: ref.tmdbId });
-  const meta = await kino.meta({ type: "series", ids: { tmdb: ref.tmdbId } });
+  let addonMeta = null;
+  try {
+    addonMeta = await fetchAddonMeta("series", "tmdb:" + Number(ref.tmdbId));
+  } catch (error) {
+    diagnostic("addon.meta_failed", { code: error?.code || "unknown" });
+  }
+
   const list = [];
-  for (const episode of meta?.episodes || []) {
-    if (!Number.isInteger(episode.season) || episode.season < 1) continue;
-    if (!Number.isInteger(episode.number) || episode.number < 1) continue;
+  const sourceVideos = Array.isArray(addonMeta?.videos) ? addonMeta.videos : [];
+  for (const video of sourceVideos) {
+    const season = Number(video?.season);
+    const number = Number(video?.episode);
+    if (!Number.isInteger(season) || season < 1) continue;
+    if (!Number.isInteger(number) || number < 1) continue;
     list.push({
-      season: episode.season,
-      number: episode.number,
-      title: String(episode.title || ("Episodio " + episode.number)).slice(0, 200),
-      ref: encodeRef({ kind: "series", tmdbId: ref.tmdbId, season: episode.season, episode: episode.number }),
+      season,
+      number,
+      title: String(video.title || ("Episodio " + number)).slice(0, 200),
+      ref: encodeRef({
+        kind: "series",
+        tmdbId: ref.tmdbId,
+        season,
+        episode: number,
+        sourceId: typeof video.id === "string" && video.id.length <= 2048 ? video.id : undefined,
+      }),
     });
   }
+
+  if (!list.length) {
+    const tmdbMeta = await kino.meta({ type: "series", ids: { tmdb: ref.tmdbId } });
+    for (const episode of tmdbMeta?.episodes || []) {
+      if (!Number.isInteger(episode.season) || episode.season < 1) continue;
+      if (!Number.isInteger(episode.number) || episode.number < 1) continue;
+      list.push({
+        season: episode.season,
+        number: episode.number,
+        title: String(episode.title || ("Episodio " + episode.number)).slice(0, 200),
+        ref: encodeRef({ kind: "series", tmdbId: ref.tmdbId, season: episode.season, episode: episode.number }),
+      });
+    }
+    diagnostic("episodes.tmdb_fallback", { episodeCount: list.length });
+  }
+  const seasonCount = new Set(list.map((episode) => episode.season)).size;
   diagnostic("episodes.complete", { tmdbId: ref.tmdbId, episodeCount: list.length });
+  diagnostic("episodes.seasons", { seasonCount });
   if (!list.length) {
     throw kino.error("not_found", "no episodes", { userMessage: "No encontré episodios para esta serie." });
   }
@@ -163,7 +211,9 @@ export async function resolve(refText) {
         userMessage: "Elige un episodio antes de reproducir la serie.",
       });
     }
-    id += ":" + ref.season + ":" + ref.episode;
+    id = typeof ref.sourceId === "string" && ref.sourceId
+      ? ref.sourceId
+      : id + ":" + ref.season + ":" + ref.episode;
   }
   diagnostic("resolve.start", { tmdbId: Number(ref.tmdbId), kind, season: ref.season || null, episode: ref.episode || null });
 

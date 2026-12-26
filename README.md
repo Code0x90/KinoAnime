@@ -1,8 +1,8 @@
 # AnimeAV1 para Kino
 
-Plugin nativo de Kino que busca títulos en TMDB y consulta el endpoint `stream` del addon AnimeAV1 de Stremio. Normaliza cada fuente, conserva encabezados y subtítulos, quita URLs repetidas y entrega una fuente principal más hasta ocho alternativas con sus etiquetas originales de calidad/idioma.
+Plugin nativo de Kino que busca títulos en TMDB y usa primero el recurso `meta` de AnimeAV1 para conservar sus temporadas y sus IDs de episodio. Si el addon no devuelve episodios, usa los metadatos de Kino/TMDB como respaldo. Al reproducir consulta el endpoint `stream` de AnimeAV1, conserva el ID exacto del episodio, encabezados y subtítulos, quita URLs repetidas y entrega una fuente principal más hasta ocho alternativas con sus etiquetas originales de calidad/idioma.
 
-El addon no publica catálogo ni búsqueda: este plugin usa TMDB para encontrar la obra y obtiene los episodios de series con `kino.meta`. Al resolver, forma IDs `tmdb:<id>` para películas y `tmdb:<id>:<temporada>:<episodio>` para series, que el manifiesto de AnimeAV1 declara compatibles.
+El addon no publica catálogo ni búsqueda: este plugin usa TMDB para encontrar la obra. AnimeAV1 declara `meta` y `stream` para películas y series, por eso el listado de temporadas se toma de sus `meta.videos` y cada episodio conserva el `id` que el addon le asignó.
 
 ## Diagnóstico
 
@@ -22,4 +22,4 @@ node sdk/run.mjs . search "KonoSuba"
 node sdk/run.mjs . resolve '{"kind":"movie","tmdbId":123}'
 ```
 
-Las pruebas incluidas usan respuestas simuladas y comprueban la búsqueda, episodios, ruta Stremio de películas y series, deduplicación, encabezados, subtítulos y alternativas. La prueba real del servidor se debe hacer desde Kino o desde un entorno que resuelva el host del addon.
+Las pruebas incluidas usan respuestas simuladas y comprueban la búsqueda, cuatro temporadas con 85 episodios, la ruta Stremio de películas y series, deduplicación, encabezados, subtítulos y alternativas. La prueba real del servidor se debe hacer desde Kino o desde un entorno que resuelva el host del addon.

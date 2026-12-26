@@ -29,6 +29,30 @@ test("episodes omits TMDB specials and carries episode refs", async () => {
   assert.equal(JSON.parse(result.episodes[0].ref).episode, 2);
 });
 
+test("episodes preserve all AnimeAV1 seasons and their source episode ids", async () => {
+  const counts = [25, 25, 16, 19];
+  const videos = counts.flatMap((count, seasonIndex) => Array.from({ length: count }, (_, index) => ({
+    id: `tmdb:123:${seasonIndex + 1}:${index + 1}`,
+    season: seasonIndex + 1,
+    episode: index + 1,
+    title: `S${seasonIndex + 1} E${index + 1}`,
+  })));
+  let metadataUrl = "";
+  globalThis.kino = {
+    fetch: async (url) => {
+      metadataUrl = url;
+      return { ok: true, status: 200, json: async () => ({ meta: { videos } }) };
+    },
+    log: () => {},
+    error: (code, message, extra) => Object.assign(new Error(message), { code, ...extra }),
+  };
+  const result = await episodes(JSON.stringify({ kind: "series", tmdbId: 123 }));
+  assert.equal(metadataUrl, "https://5ckvjqa72l.apps.bot-hosting.cloud/meta/series/tmdb:123.json");
+  assert.equal(result.episodes.length, 85);
+  assert.deepEqual([...new Set(result.episodes.map((episode) => episode.season))], [1, 2, 3, 4]);
+  assert.equal(JSON.parse(result.episodes[41].ref).sourceId, "tmdb:123:2:17");
+});
+
 test("resolve requests Stremio and combines deduplicated playable sources", async () => {
   const requests = [];
   globalThis.kino = {
@@ -70,6 +94,6 @@ test("resolve encodes series type, id, season and episode for the addon's route"
     log: () => {},
     error: (code, message, extra) => Object.assign(new Error(message), { code, ...extra }),
   };
-  await resolve(JSON.stringify({ kind: "series", tmdbId: 456, season: 2, episode: 3 }));
-  assert.equal(requestedUrl, "https://5ckvjqa72l.apps.bot-hosting.cloud/stream/series/tmdb:456:2:3.json");
+  await resolve(JSON.stringify({ kind: "series", tmdbId: 456, season: 2, episode: 3, sourceId: "tmdb:456:4:3" }));
+  assert.equal(requestedUrl, "https://5ckvjqa72l.apps.bot-hosting.cloud/stream/series/tmdb:456:4:3.json");
 });
