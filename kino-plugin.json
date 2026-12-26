@@ -1,21 +1,28 @@
 {
   "id": "kino-animeav1",
   "name": "AnimeAV1 para Kino",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "apiVersion": 4,
   "entry": "plugin.js",
   "description": "Busca anime con TMDB y organiza las fuentes de AnimeAV1 para Kino.",
   "author": "KinoAnime",
-  "hosts": ["5ckvjqa72l.apps.bot-hosting.cloud", "image.tmdb.org"],
+  "hosts": ["5ckvjqa72l.apps.bot-hosting.cloud", "api4.thetvdb.com", "image.tmdb.org"],
   "streamHosts": "any",
   "capabilities": ["search", "episodes", "resolve"],
   "settings": [
     {
-      "key": "seasonMetadataAddon",
-      "label": "Addon de temporadas (TVDB)",
-      "type": "url",
+      "key": "tvdbApiKey",
+      "label": "Clave API de TVDB",
+      "type": "password",
       "required": true,
-      "hint": "Pega la URL de un addon Stremio configurado con TVDB para temporadas de anime."
+      "hint": "Se usa para obtener el orden de temporadas y episodios de TVDB."
+    },
+    {
+      "key": "tvdbPin",
+      "label": "PIN de suscriptor TVDB (opcional)",
+      "type": "password",
+      "required": false,
+      "hint": "Añádelo solo si TVDB lo requiere para tu clave API."
     }
   ]
 }

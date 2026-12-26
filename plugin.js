@@ -1,6 +1,7 @@
 const ADDON_BASE = "https://5ckvjqa72l.apps.bot-hosting.cloud";
 const MAX_ALTERNATIVES = 8;
 const REQUEST_TIMEOUT_MS = 20000;
+const TVDB_BASE = "https://api4.thetvdb.com/v4";
 
 function diagnostic(event, fields = {}) {
   if (typeof kino !== "undefined" && typeof kino.log === "function") {
@@ -91,17 +92,6 @@ function streamLabel(stream, index) {
   return (detail || "Fuente " + (index + 1)).replace(/[\r\n\t]+/g, " ").slice(0, 48);
 }
 
-function metadataAddonBase(manifestUrl) {
-  try {
-    const parsed = new URL(String(manifestUrl || ""));
-    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return "";
-    let path = parsed.pathname.replace(/\/manifest\.json\/?$/i, "").replace(/\/$/, "");
-    return parsed.origin + path;
-  } catch {
-    return "";
-  }
-}
-
 async function fetchAddonStreams(kind, id) {
   const encodedId = id.split(":").map((part) => encodeURIComponent(part)).join(":");
   const url = ADDON_BASE + "/stream/" + kind + "/" + encodedId + ".json";
@@ -120,20 +110,55 @@ async function fetchAddonStreams(kind, id) {
   return Array.isArray(payload?.streams) ? payload.streams : [];
 }
 
-async function fetchAddonMeta(base, kind, id) {
-  const encodedId = id.split(":").map((part) => encodeURIComponent(part)).join(":");
-  const url = base + "/meta/" + kind + "/" + encodedId + ".json";
-  const response = await kino.fetch(url, {
-    method: "GET",
-    headers: { Accept: "application/json" },
+async function tvdbRequest(path, options = {}) {
+  const response = await kino.fetch(TVDB_BASE + path, {
+    method: options.method || "GET",
+    headers: {
+      Accept: "application/json",
+      ...(options.token ? { Authorization: "Bearer " + options.token } : {}),
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(options.body ? { body: JSON.stringify(options.body) } : {}),
     timeoutMs: REQUEST_TIMEOUT_MS,
   });
   if (!response.ok) {
-    diagnostic("addon.meta_http_error", { status: response.status });
-    return null;
+    diagnostic("tvdb.http_error", { status: response.status, route: path.split("?")[0] });
+    throw kino.error(response.status === 401 ? "auth_required" : "unavailable", "TVDB HTTP " + response.status, {
+      userMessage: response.status === 401
+        ? "TVDB rechazó la clave API. Revisa la clave y el PIN en los ajustes."
+        : "TVDB no respondió correctamente. Inténtalo de nuevo más tarde.",
+    });
   }
-  const payload = await response.json();
-  return payload?.meta && typeof payload.meta === "object" ? payload.meta : null;
+  return response.json();
+}
+
+async function fetchTvdbEpisodes(tvdbId) {
+  const apiKey = String(kino.config?.get("tvdbApiKey") || "").trim();
+  const pin = String(kino.config?.get("tvdbPin") || "").trim();
+  if (!apiKey) {
+    throw kino.error("auth_required", "configure TVDB API key", {
+      userMessage: "Añade tu clave API de TVDB en los ajustes de AnimeAV1 para Kino.",
+    });
+  }
+  const loginBody = { apikey: apiKey };
+  if (pin) loginBody.pin = pin;
+  const login = await tvdbRequest("/login", { method: "POST", body: loginBody });
+  const token = login?.data?.token;
+  if (typeof token !== "string" || !token) {
+    throw kino.error("auth_required", "TVDB login returned no token", {
+      userMessage: "TVDB no entregó un token. Revisa la clave API y el PIN.",
+    });
+  }
+
+  const episodes = [];
+  for (let page = 0; page < 20; page += 1) {
+    const payload = await tvdbRequest(`/series/${Number(tvdbId)}/episodes/default/spa?page=${page}`, { token });
+    const batch = payload?.data?.episodes;
+    if (!Array.isArray(batch) || !batch.length) break;
+    episodes.push(...batch);
+    if (batch.length < 500) break;
+  }
+  return episodes;
 }
 
 export async function search(query = {}) {
@@ -161,44 +186,33 @@ export async function episodes(refText) {
   const ref = decodeRef(refText);
   if (ref.kind !== "series") return { episodes: [] };
   diagnostic("episodes.start", { tmdbId: ref.tmdbId });
-  const base = metadataAddonBase(kino.config?.get("seasonMetadataAddon"));
-  if (!base) {
-    throw kino.error("auth_required", "configure the TVDB metadata addon", {
-      userMessage: "Configura la URL manifest.json de un addon de metadatos con temporadas TVDB en Ajustes de AnimeAV1 para Kino.",
-    });
-  }
-
   let imdbId = "";
+  let tvdbId = 0;
   try {
     const external = await kino.tmdb("/tv/" + Number(ref.tmdbId) + "/external_ids");
     if (typeof external?.imdb_id === "string" && /^tt\d{5,10}$/.test(external.imdb_id)) imdbId = external.imdb_id;
+    tvdbId = Number(external?.tvdb_id) || 0;
   } catch (error) {
     diagnostic("tmdb.external_id_failed", { code: error?.code || "unknown" });
   }
-  diagnostic("episodes.id_mapping", { hasImdbId: Boolean(imdbId) });
-
-  let addonMeta = null;
-  const lookupIds = imdbId ? [imdbId, "tmdb:" + Number(ref.tmdbId)] : ["tmdb:" + Number(ref.tmdbId)];
-  for (const lookupId of lookupIds) {
-    try {
-      addonMeta = await fetchAddonMeta(base, "series", lookupId);
-      if (Array.isArray(addonMeta?.videos) && addonMeta.videos.length) break;
-    } catch (error) {
-      diagnostic("season_metadata.request_failed", { code: error?.code || "unknown" });
-    }
+  diagnostic("episodes.id_mapping", { hasImdbId: Boolean(imdbId), hasTvdbId: tvdbId > 0 });
+  if (!tvdbId) {
+    throw kino.error("not_found", "TMDB series has no TVDB id", {
+      userMessage: "TMDB no tiene una correspondencia TVDB para esta serie.",
+    });
   }
+  const sourceVideos = await fetchTvdbEpisodes(tvdbId);
 
   const list = [];
-  const sourceVideos = Array.isArray(addonMeta?.videos) ? addonMeta.videos : [];
   for (const video of sourceVideos) {
-    const season = Number(video?.season);
-    const number = Number(video?.episode);
+    const season = Number(video?.seasonNumber);
+    const number = Number(video?.number);
     if (!Number.isInteger(season) || season < 1) continue;
     if (!Number.isInteger(number) || number < 1) continue;
     list.push({
       season,
       number,
-      title: String(video.title || ("Episodio " + number)).slice(0, 200),
+      title: String(video.name || ("Episodio " + number)).slice(0, 200),
       ref: encodeRef({
         kind: "series",
         tmdbId: ref.tmdbId,

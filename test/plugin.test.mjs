@@ -16,47 +16,30 @@ test("search returns TMDB titles with stable refs and image paths", async () => 
   assert.equal(result[0].poster, "https://image.tmdb.org/t/p/w342/poster.jpg");
 });
 
-test("episodes use TVDB-style layout and skip specials", async () => {
-  globalThis.kino = {
-    config: { get: () => "https://metadata.example/configured/manifest.json" },
-    tmdb: async () => ({ imdb_id: "tt9876543" }),
-    fetch: async (url) => {
-      assert.equal(url, "https://metadata.example/configured/meta/series/tt9876543.json");
-      return { ok: true, status: 200, json: async () => ({ meta: { videos: [
-        { id: "tt9876543:0:1", season: 0, episode: 1, title: "Special" },
-        { id: "tt9876543:1:2", season: 1, episode: 2, title: "Episode two" },
-      ] } }) };
-    },
-    log: () => {},
-    error: (code, message, extra) => Object.assign(new Error(message), { code, ...extra }),
-  };
-  const result = await episodes(JSON.stringify({ kind: "series", tmdbId: 123 }));
-  assert.equal(result.episodes.length, 1);
-  assert.equal(JSON.parse(result.episodes[0].ref).episode, 2);
-  assert.equal(JSON.parse(result.episodes[0].ref).sourceId, "tt9876543:1:2");
-});
-
-test("episodes preserve the metadata addon's four seasons and IMDb-compatible ids", async () => {
+test("episodes use TVDB season layout and IMDb-compatible AnimeAV1 ids", async () => {
   const counts = [25, 25, 16, 19];
   const videos = counts.flatMap((count, seasonIndex) => Array.from({ length: count }, (_, index) => ({
-    id: `tmdb:123:${seasonIndex + 1}:${index + 1}`,
-    season: seasonIndex + 1,
-    episode: index + 1,
-    title: `S${seasonIndex + 1} E${index + 1}`,
+    seasonNumber: seasonIndex + 1,
+    number: index + 1,
+    name: `S${seasonIndex + 1} E${index + 1}`,
   })));
-  let metadataUrl = "";
+  const requests = [];
   globalThis.kino = {
-    config: { get: () => "https://metadata.example/manifest.json" },
-    tmdb: async () => ({ imdb_id: "tt9876543" }),
-    fetch: async (url) => {
-      metadataUrl = url;
-      return { ok: true, status: 200, json: async () => ({ meta: { videos } }) };
+    config: { get: (key) => key === "tvdbApiKey" ? "test-key" : "" },
+    tmdb: async () => ({ imdb_id: "tt9876543", tvdb_id: 777 }),
+    fetch: async (url, options) => {
+      requests.push({ url, options });
+      if (url.endsWith("/login")) return { ok: true, status: 200, json: async () => ({ data: { token: "test-token" } }) };
+      return { ok: true, status: 200, json: async () => ({ data: { episodes: videos } }) };
     },
     log: () => {},
     error: (code, message, extra) => Object.assign(new Error(message), { code, ...extra }),
   };
   const result = await episodes(JSON.stringify({ kind: "series", tmdbId: 123 }));
-  assert.equal(metadataUrl, "https://metadata.example/meta/series/tt9876543.json");
+  assert.equal(requests[0].url, "https://api4.thetvdb.com/v4/login");
+  assert.deepEqual(JSON.parse(requests[0].options.body), { apikey: "test-key" });
+  assert.equal(requests[1].url, "https://api4.thetvdb.com/v4/series/777/episodes/default/spa?page=0");
+  assert.equal(requests[1].options.headers.Authorization, "Bearer test-token");
   assert.equal(result.episodes.length, 85);
   assert.deepEqual([...new Set(result.episodes.map((episode) => episode.season))], [1, 2, 3, 4]);
   assert.equal(JSON.parse(result.episodes[41].ref).sourceId, "tt9876543:2:17");
