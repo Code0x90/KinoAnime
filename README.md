@@ -1,4 +1,4 @@
-# AnimeAV1 para Kino
+# AnimeAV1
 
 Plugin nativo de Kino que usa TMDB para buscar anime y mostrar portadas y metadatos. Para series, consulta el `tvdb_id` relacionado desde TMDB y obtiene de TVDB la lista de temporadas y capítulos. Para reproducir, construye el ID de episodio con el IMDb ID (`tt…:temporada:episodio`) que acepta AnimeAV1. Así el proveedor que ordena episodios queda separado del ID que busca las fuentes.
 
