@@ -1,7 +1,7 @@
 {
   "id": "kino-animeav1",
   "name": "AnimeAV1 para Kino",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "apiVersion": 6,
   "entry": "plugin.js",
   "description": "Busca anime con TMDB y organiza las fuentes de AnimeAV1 para Kino.",
