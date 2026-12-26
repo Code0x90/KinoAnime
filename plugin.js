@@ -95,7 +95,7 @@ function streamLabel(stream, index) {
 function sourceChoiceLabel(stream, index) {
   const text = [stream?.name, stream?.title, stream?.description].filter((value) => typeof value === "string").join(" ");
   const quality = text.match(/\b(\d{3,4}p)\b/i)?.[1]?.toLowerCase() || "Calidad " + (index + 1);
-  const language = /latino|español|dub/i.test(text) ? "Latino" : /japon[eé]s|\bsub\b/i.test(text) ? "Japonés" : "Audio";
+  const language = /latino|español|dub/i.test(text) ? "Latino" : /japon[eé]s|japanese|\bsub\b/i.test(text) ? "Japonés" : "Audio";
   return quality + " · " + language;
 }
 
@@ -292,10 +292,9 @@ export async function resolve(refText) {
     });
   }
 
-  // Put same-language copies together first so Kino's automatic failover
-  // does not silently switch the episode between SUB and DUB.
-  const primaryLanguage = copies[0].label.split(" · ")[1];
-  copies.sort((a, b) => Number(b.label.endsWith(primaryLanguage)) - Number(a.label.endsWith(primaryLanguage)));
+  const qualityRank = (label) => Number(label.match(/\b(\d{3,4})p\b/i)?.[1] || 0);
+  const languageRank = (label) => label.endsWith("Japonés") ? 0 : label.endsWith("Latino") ? 1 : 2;
+  copies.sort((a, b) => qualityRank(b.label) - qualityRank(a.label) || languageRank(a.label) - languageRank(b.label));
   const primary = copies[0];
   const result = { url: primary.url, label: primary.label };
   if (primary.headers) result.headers = primary.headers;

@@ -69,11 +69,11 @@ test("resolve requests Stremio and combines deduplicated playable sources", asyn
   assert.equal(requests[0].url, "https://5ckvjqa72l.apps.bot-hosting.cloud/stream/movie/tmdb:123.json");
   assert.equal(requests[0].options.timeoutMs, 20000);
   assert.equal(result.url, "https://media.example/a.m3u8");
-  assert.equal(result.label, "1080p Español");
+  assert.equal(result.label, "1080p · Latino");
   assert.deepEqual(result.headers, { Referer: "https://animeav1.example/" });
   assert.equal(result.subtitles[0].lang, "es");
   assert.equal(result.alternatives.length, 1);
-  assert.equal(result.alternatives[0].label, "720p Japanese");
+  assert.equal(result.alternatives[0].label, "720p · Japonés");
 });
 
 test("resolve encodes series type, id, season and episode for the addon's route", async () => {
